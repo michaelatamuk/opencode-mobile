@@ -280,6 +280,7 @@ fun ChatScreen(
     var showCompare by remember { mutableStateOf(false) }
     var showSchedules by remember { mutableStateOf(false) }
     var showShell by remember { mutableStateOf(false) }
+    var showJobs by remember { mutableStateOf(false) }
     var showWorkspace by remember { mutableStateOf(false) }
     var showProject by remember { mutableStateOf(false) }
     var showOverview by remember { mutableStateOf(false) }
@@ -705,6 +706,14 @@ fun ChatScreen(
             runningJobs = runCatching { repo.jobs(id) }.getOrDefault(emptyList())
             delay(5_000)
         }
+    }
+
+    // A detached shell is reported twice by the server (shell + shell job).
+    val runningShellJobs = remember(runningJobs) {
+        runningJobs.filter { it.kind.equals("shell", ignoreCase = true) }
+            .map { it.title.trim() }
+            .filter { it.isNotBlank() }
+            .toSet()
     }
 
     val planTodos = remember(state.messages) {
@@ -1261,12 +1270,19 @@ fun ChatScreen(
                     )
                 }
             }
-            // Shells are directory-scoped on the server; keep only this session's
-            // commands so the chip does not leak another session's work.
-            val sessionShells = remember(runningShells, sessionID) {
-                runningShells.filter {
-                    it.sessionID.isBlank() || it.sessionID == sessionID
-                }
+            // The server reports a detached shell twice: as a shell and as a
+            // shell job. Show one entry, and prefer the job (it has status/cancel).
+            val sessionShells = remember(runningShells, runningShellJobs, sessionID) {
+                runningShells
+                    .filter { it.sessionID.isBlank() || it.sessionID == sessionID }
+                    .filterNot { shell ->
+                        val command = shell.command.trim()
+                        runningShellJobs.any { job ->
+                            job == command ||
+                                (command.length > 8 && job.contains(command)) ||
+                                (job.length > 8 && command.contains(job))
+                        }
+                    }
             }
             val hasChips = sessionShells.isNotEmpty() ||
                 runningJobs.isNotEmpty() || planTodos != null
@@ -1319,7 +1335,7 @@ fun ChatScreen(
                                 if (runningJobs.isNotEmpty()) {
                                     Row(
                                         Modifier
-                                            .clickable { showWorkspace = true }
+                                            .clickable { showJobs = true }
                                             .padding(
                                                 start = if (sessionShells.isEmpty()) 12.dp else 8.dp,
                                                 end = 12.dp,
@@ -1608,7 +1624,20 @@ fun ChatScreen(
             sessionID = sessionID,
             directory = state.directory,
             onDismiss = { showShell = false },
-            onShellsChanged = { shellRefreshKey++ }
+            onShellsChanged = { shellRefreshKey++ },
+            excludeCommands = runningShellJobs
+        )
+    }
+
+    if (showJobs && sessionID != null) {
+        JobsSheet(
+            repo = repo,
+            sessionID = sessionID,
+            onDismiss = { showJobs = false },
+            onWorkspace = {
+                showJobs = false
+                showWorkspace = true
+            }
         )
     }
 
@@ -3781,7 +3810,8 @@ private fun ShellSheet(
     sessionID: String,
     directory: String,
     onDismiss: () -> Unit,
-    onShellsChanged: () -> Unit = {}
+    onShellsChanged: () -> Unit = {},
+    excludeCommands: Set<String> = emptySet()
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val focusManager = LocalFocusManager.current
@@ -3798,6 +3828,14 @@ private fun ShellSheet(
 
     fun keepMine(all: List<RunningShell>): List<RunningShell> =
         all.filter { it.sessionID.isBlank() || it.sessionID == sessionID }
+            .filterNot { shell ->
+                val command = shell.command.trim()
+                excludeCommands.any { job ->
+                    job == command ||
+                        (command.length > 8 && job.contains(command)) ||
+                        (job.length > 8 && command.contains(job))
+                }
+            }
 
     fun refreshShells() {
         scope.launch {
@@ -3941,9 +3979,7 @@ private fun ShellSheet(
                                 Text(
                                     shell.command.replace('\n', ' '),
                                     style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
+                                    fontFamily = FontFamily.Monospace
                                 )
                                 Text(
                                     (if (shell.sessionID.isBlank() || shell.sessionID == sessionID) {
@@ -4007,9 +4043,7 @@ private fun ShellSheet(
                         Text(
                             selected.command.replace('\n', ' '),
                             style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            fontFamily = FontFamily.Monospace
                         )
                         Spacer(Modifier.height(6.dp))
                     }
@@ -4024,6 +4058,129 @@ private fun ShellSheet(
                         lineHeight = 16.sp
                     )
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun JobsSheet(
+    repo: OpenCodeRepository,
+    sessionID: String,
+    onDismiss: () -> Unit,
+    onWorkspace: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var jobs by remember { mutableStateOf<List<JobItem>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(sessionID) {
+        while (true) {
+            runCatching { repo.jobs(sessionID) }
+                .onSuccess {
+                    jobs = it
+                    error = null
+                }
+                .onFailure { error = friendlyError(it) }
+            delay(3_000)
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = 640.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                stringResource(R.string.chat_jobs_title),
+                style = MaterialTheme.typography.headlineSmall
+            )
+            Text(
+                stringResource(R.string.chat_jobs_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            when {
+                jobs == null && error == null -> Text(
+                    stringResource(R.string.chat_jobs_checking),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                error != null -> Text(
+                    error!!,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+
+                jobs!!.isEmpty() -> Text(
+                    stringResource(R.string.chat_jobs_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                else -> jobs!!.forEach { job ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            Modifier.padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    job.title.ifBlank { job.kind },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                                Text(
+                                    buildString {
+                                        append(job.kind.ifBlank { "job" })
+                                        append(" · ").append(job.status)
+                                        if (job.startedAt > 0) {
+                                            append(" · ").append(elapsedLabel(job.startedAt))
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    scope.launch {
+                                        runCatching { repo.cancelJob(job.id) }
+                                        runCatching { repo.jobs(sessionID) }
+                                            .onSuccess { jobs = it }
+                                    }
+                                },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Stop,
+                                    contentDescription = stringResource(R.string.action_stop),
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            TextButton(onClick = onWorkspace) {
+                Text(stringResource(R.string.chat_jobs_open_workspace))
             }
         }
     }
@@ -6449,9 +6606,7 @@ private fun JobsTab(repo: OpenCodeRepository, sessionID: String) {
                             Column(Modifier.weight(1f)) {
                                 Text(
                                     job.title.ifBlank { job.kind },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
+                                    style = MaterialTheme.typography.bodyMedium
                                 )
                                 Text(
                                     buildString {

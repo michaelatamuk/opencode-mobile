@@ -297,6 +297,11 @@
     <string name="chat_shells_checking">Checking for running commands…</string>
     <string name="chat_shells_owner_this">This session</string>
     <string name="chat_shells_owner_other">Another session</string>
+    <string name="chat_jobs_title">Background jobs</string>
+    <string name="chat_jobs_hint">Work this session started in the background. Stop cancels it on the server.</string>
+    <string name="chat_jobs_checking">Checking for background jobs…</string>
+    <string name="chat_jobs_empty">No background jobs are running.</string>
+    <string name="chat_jobs_open_workspace">Open Workspace</string>
     <string name="chat_shell_run_hint">Run a command in the session\'s directory.</string>
     <plurals name="chat_shells_count">
         <item quantity="one">%1$d shell</item>

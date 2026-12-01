@@ -292,6 +292,11 @@
     <string name="chat_shells_checking">Проверяем запущенные команды…</string>
     <string name="chat_shells_owner_this">Эта сессия</string>
     <string name="chat_shells_owner_other">Другая сессия</string>
+    <string name="chat_jobs_title">Фоновые задачи</string>
+    <string name="chat_jobs_hint">Работа, запущенная этой сессией в фоне. Стоп отменяет её на сервере.</string>
+    <string name="chat_jobs_checking">Проверяем фоновые задачи…</string>
+    <string name="chat_jobs_empty">Фоновые задачи не выполняются.</string>
+    <string name="chat_jobs_open_workspace">Открыть Workspace</string>
     <string name="chat_shell_run_hint">Выполнить команду в каталоге сессии.</string>
     <plurals name="chat_shells_count">
         <item quantity="one">%1$d оболочка</item>
