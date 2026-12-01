@@ -708,14 +708,6 @@ fun ChatScreen(
         }
     }
 
-    // A detached shell is reported twice by the server (shell + shell job).
-    val runningShellJobs = remember(runningJobs) {
-        runningJobs.filter { it.kind.equals("shell", ignoreCase = true) }
-            .map { it.title.trim() }
-            .filter { it.isNotBlank() }
-            .toSet()
-    }
-
     val planTodos = remember(state.messages) {
         state.messages.asReversed()
             .flatMap { it.parts }
@@ -1270,29 +1262,35 @@ fun ChatScreen(
                     )
                 }
             }
-            // The server reports a detached shell twice: as a shell and as a
-            // shell job. Show one entry, and prefer the job (it has status/cancel).
-            val sessionShells = remember(runningShells, runningShellJobs, sessionID) {
-                runningShells
-                    .filter { it.sessionID.isBlank() || it.sessionID == sessionID }
-                    .filterNot { shell ->
-                        val command = shell.command.trim()
-                        runningShellJobs.any { job ->
-                            job == command ||
-                                (command.length > 8 && job.contains(command)) ||
-                                (job.length > 8 && command.contains(job))
+            // The server reports a detached shell twice (shell + shell job). Keep
+            // the shell entry because that is where live output lives, and drop
+            // only the duplicate job entry from the chip.
+            val sessionShells = remember(runningShells, sessionID) {
+                runningShells.filter {
+                    it.sessionID.isBlank() || it.sessionID == sessionID
+                }
+            }
+            val otherJobs = remember(runningJobs, sessionShells) {
+                runningJobs.filterNot { job ->
+                    job.kind.equals("shell", ignoreCase = true) &&
+                        sessionShells.any { shell ->
+                            val command = shell.command.trim()
+                            val title = job.title.trim()
+                            title == command ||
+                                (command.length > 8 && title.contains(command)) ||
+                                (title.length > 8 && command.contains(title))
                         }
-                    }
+                }
             }
             val hasChips = sessionShells.isNotEmpty() ||
-                runningJobs.isNotEmpty() || planTodos != null
+                otherJobs.isNotEmpty() || planTodos != null
             if (hasChips) {
                 FlowRow(
                     Modifier.fillMaxWidth().padding(horizontal = 18.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    if (sessionShells.isNotEmpty() || runningJobs.isNotEmpty()) {
+                    if (sessionShells.isNotEmpty() || otherJobs.isNotEmpty()) {
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             shape = RoundedCornerShape(50)
@@ -1304,7 +1302,7 @@ fun ChatScreen(
                                             .clickable { showShell = true }
                                             .padding(
                                                 start = 12.dp,
-                                                end = if (runningJobs.isEmpty()) 12.dp else 8.dp,
+                                                end = if (otherJobs.isEmpty()) 12.dp else 8.dp,
                                                 top = 7.dp,
                                                 bottom = 7.dp
                                             ),
@@ -1324,7 +1322,7 @@ fun ChatScreen(
                                         )
                                     }
                                 }
-                                if (sessionShells.isNotEmpty() && runningJobs.isNotEmpty()) {
+                                if (sessionShells.isNotEmpty() && otherJobs.isNotEmpty()) {
                                     Box(
                                         Modifier
                                             .width(1.dp)
@@ -1332,7 +1330,7 @@ fun ChatScreen(
                                             .background(MaterialTheme.colorScheme.outlineVariant)
                                     )
                                 }
-                                if (runningJobs.isNotEmpty()) {
+                                if (otherJobs.isNotEmpty()) {
                                     Row(
                                         Modifier
                                             .clickable { showJobs = true }
@@ -1353,8 +1351,8 @@ fun ChatScreen(
                                             Spacer(Modifier.width(7.dp))
                                         }
                                         Text(
-                                            "${runningJobs.size} " +
-                                                if (runningJobs.size == 1) "job"
+                                            "${otherJobs.size} " +
+                                                if (otherJobs.size == 1) "job"
                                                 else "jobs",
                                             style = MaterialTheme.typography.labelMedium
                                         )
@@ -1624,8 +1622,7 @@ fun ChatScreen(
             sessionID = sessionID,
             directory = state.directory,
             onDismiss = { showShell = false },
-            onShellsChanged = { shellRefreshKey++ },
-            excludeCommands = runningShellJobs
+            onShellsChanged = { shellRefreshKey++ }
         )
     }
 
@@ -3803,6 +3800,63 @@ private fun elapsedLabel(startedAt: Long): String {
     }
 }
 
+@Composable
+private fun RunningShellRow(
+    shell: RunningShell,
+    selected: Boolean,
+    sessionID: String,
+    onClick: () -> Unit,
+    onStop: () -> Unit
+) {
+    Surface(
+        color = if (selected) MaterialTheme.colorScheme.surfaceContainerHighest
+        else MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            Modifier.padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PulsingDot(
+                color = MaterialTheme.colorScheme.primary,
+                pulsing = true,
+                size = 6
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    shell.command.replace('\n', ' '),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace
+                )
+                Text(
+                    (if (shell.sessionID.isBlank() || shell.sessionID == sessionID) {
+                        stringResource(R.string.chat_shells_owner_this)
+                    } else {
+                        stringResource(R.string.chat_shells_owner_other)
+                    }) + " · " + elapsedLabel(shell.startedAt),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(
+                onClick = onStop,
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(
+                    Icons.Rounded.Stop,
+                    contentDescription = stringResource(R.string.action_stop),
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun ShellSheet(
@@ -3810,8 +3864,7 @@ private fun ShellSheet(
     sessionID: String,
     directory: String,
     onDismiss: () -> Unit,
-    onShellsChanged: () -> Unit = {},
-    excludeCommands: Set<String> = emptySet()
+    onShellsChanged: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val focusManager = LocalFocusManager.current
@@ -3824,24 +3877,14 @@ private fun ShellSheet(
     var error by remember { mutableStateOf<String?>(null) }
     var running by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
+    var showOthers by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-
-    fun keepMine(all: List<RunningShell>): List<RunningShell> =
-        all.filter { it.sessionID.isBlank() || it.sessionID == sessionID }
-            .filterNot { shell ->
-                val command = shell.command.trim()
-                excludeCommands.any { job ->
-                    job == command ||
-                        (command.length > 8 && job.contains(command)) ||
-                        (job.length > 8 && command.contains(job))
-                }
-            }
 
     fun refreshShells() {
         scope.launch {
             runCatching { repo.runningShells(directory) }
                 .onSuccess {
-                    shells = keepMine(it)
+                    shells = it
                     loading = false
                 }
         }
@@ -3851,7 +3894,7 @@ private fun ShellSheet(
         while (true) {
             runCatching { repo.runningShells(directory) }
                 .onSuccess {
-                    shells = keepMine(it)
+                    shells = it
                     loading = false
                 }
             delay(2_000)
@@ -3939,7 +3982,13 @@ private fun ShellSheet(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            if (shells.isEmpty()) {
+            val mine = shells.filter {
+                it.sessionID.isBlank() || it.sessionID == sessionID
+            }
+            val others = shells.filterNot {
+                it.sessionID.isBlank() || it.sessionID == sessionID
+            }
+            if (mine.isEmpty() && others.isEmpty()) {
                 Text(
                     stringResource(
                         if (loading) R.string.chat_shells_checking else R.string.chat_shells_empty
@@ -3948,60 +3997,41 @@ private fun ShellSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
-                Text(
-                    stringResource(R.string.chat_shells_running),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                shells.forEach { shell ->
-                    Surface(
-                        color = if (shell.id == selectedID) {
-                            MaterialTheme.colorScheme.surfaceContainerHighest
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { selectedID = shell.id }
-                    ) {
-                        Row(
-                            Modifier.padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            PulsingDot(
-                                color = MaterialTheme.colorScheme.primary,
-                                pulsing = true,
-                                size = 6
+                if (mine.isNotEmpty()) {
+                    Text(
+                        stringResource(R.string.chat_shells_running),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    mine.forEach { shell ->
+                        RunningShellRow(
+                            shell = shell,
+                            selected = shell.id == selectedID,
+                            sessionID = sessionID,
+                            onClick = { selectedID = shell.id },
+                            onStop = { stop(shell.id) }
+                        )
+                    }
+                }
+                if (others.isNotEmpty()) {
+                    TextButton(onClick = { showOthers = !showOthers }) {
+                        Text(
+                            if (showOthers) {
+                                stringResource(R.string.chat_shells_hide_others)
+                            } else {
+                                stringResource(R.string.chat_shells_others, others.size)
+                            }
+                        )
+                    }
+                    if (showOthers) {
+                        others.forEach { shell ->
+                            RunningShellRow(
+                                shell = shell,
+                                selected = shell.id == selectedID,
+                                sessionID = sessionID,
+                                onClick = { selectedID = shell.id },
+                                onStop = { stop(shell.id) }
                             )
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    shell.command.replace('\n', ' '),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = FontFamily.Monospace
-                                )
-                                Text(
-                                    (if (shell.sessionID.isBlank() || shell.sessionID == sessionID) {
-                                        stringResource(R.string.chat_shells_owner_this)
-                                    } else {
-                                        stringResource(R.string.chat_shells_owner_other)
-                                    }) + " · " + elapsedLabel(shell.startedAt),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            IconButton(
-                                onClick = { stop(shell.id) },
-                                modifier = Modifier.size(34.dp)
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Stop,
-                                    contentDescription = stringResource(R.string.action_stop),
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
                         }
                     }
                 }

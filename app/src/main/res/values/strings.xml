@@ -291,12 +291,14 @@
     <string name="chat_shell_output">Output appears here.</string>
     <string name="chat_shell_running">Running…</string>
     <string name="chat_shells_title">Shells</string>
-    <string name="chat_shells_hint">Commands this session started that are still running. Tap one to follow its output.</string>
+    <string name="chat_shells_hint">Commands from this session, plus anything else running in this workspace. Tap one to follow its output.</string>
     <string name="chat_shells_running">Running now</string>
     <string name="chat_shells_empty">Nothing is running.</string>
     <string name="chat_shells_checking">Checking for running commands…</string>
     <string name="chat_shells_owner_this">This session</string>
     <string name="chat_shells_owner_other">Another session</string>
+    <string name="chat_shells_others">Other commands in this workspace (%1$d)</string>
+    <string name="chat_shells_hide_others">Hide other commands</string>
     <string name="chat_jobs_title">Background jobs</string>
     <string name="chat_jobs_hint">Work this session started in the background. Stop cancels it on the server.</string>
     <string name="chat_jobs_checking">Checking for background jobs…</string>
