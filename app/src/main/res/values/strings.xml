@@ -291,9 +291,12 @@
     <string name="chat_shell_output">Output appears here.</string>
     <string name="chat_shell_running">Running…</string>
     <string name="chat_shells_title">Shells</string>
-    <string name="chat_shells_hint">Commands running in this workspace. Tap one to follow its output.</string>
+    <string name="chat_shells_hint">Commands this session started that are still running. Tap one to follow its output.</string>
     <string name="chat_shells_running">Running now</string>
     <string name="chat_shells_empty">Nothing is running.</string>
+    <string name="chat_shells_checking">Checking for running commands…</string>
+    <string name="chat_shells_owner_this">This session</string>
+    <string name="chat_shells_owner_other">Another session</string>
     <string name="chat_shell_run_hint">Run a command in the session\'s directory.</string>
     <plurals name="chat_shells_count">
         <item quantity="one">%1$d shell</item>

@@ -286,9 +286,12 @@
     <string name="chat_shell_output">Вывод появится здесь.</string>
     <string name="chat_shell_running">Выполняется…</string>
     <string name="chat_shells_title">Оболочки</string>
-    <string name="chat_shells_hint">Команды, выполняющиеся в этом рабочем каталоге. Нажмите, чтобы смотреть вывод.</string>
+    <string name="chat_shells_hint">Команды, запущенные этой сессией и всё ещё выполняющиеся. Нажмите, чтобы смотреть вывод.</string>
     <string name="chat_shells_running">Сейчас выполняется</string>
     <string name="chat_shells_empty">Ничего не выполняется.</string>
+    <string name="chat_shells_checking">Проверяем запущенные команды…</string>
+    <string name="chat_shells_owner_this">Эта сессия</string>
+    <string name="chat_shells_owner_other">Другая сессия</string>
     <string name="chat_shell_run_hint">Выполнить команду в каталоге сессии.</string>
     <plurals name="chat_shells_count">
         <item quantity="one">%1$d оболочка</item>
