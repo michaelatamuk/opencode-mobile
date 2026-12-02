@@ -2999,7 +2999,7 @@ private fun AutomationCreateDialog(
                 }
                 when (mode) {
                     "interval" -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(15 to "15m", 60 to "1h", 1440 to "1d")
+                        listOf(15 to "15m", 30 to "30m", 60 to "1h", 1440 to "1d")
                             .forEach { (value, label) ->
                                 FilterChip(
                                     selected = minutes == value,
