@@ -1,5 +1,5 @@
 $ErrorActionPreference = "Stop"
-Set-Location "C:\Workspace\opencode-mobile\app\src\main\java\com\opencode\mobile\ui"
+Set-Location (Join-Path $PSScriptRoot "..\app\src\main\java\com\opencode\mobile\ui")
 
 $files = @{
     "SessionListScreen.kt" = @(

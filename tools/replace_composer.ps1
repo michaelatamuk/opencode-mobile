@@ -1,5 +1,5 @@
 $ErrorActionPreference = "Stop"
-$path = "C:\Workspace\opencode-mobile\app\src\main\java\com\opencode\mobile\ui\ChatScreen.kt"
+$path = Join-Path $PSScriptRoot "..\app\src\main\java\com\opencode\mobile\ui\ChatScreen.kt"
 $text = Get-Content $path -Raw
 
 $pattern = '(?s)            Surface\(\r?\n                color = MaterialTheme\.colorScheme\.surfaceContainerHigh,.*?\r?\n    \}\r?\n\r?\n    state\.pendingPermission'
