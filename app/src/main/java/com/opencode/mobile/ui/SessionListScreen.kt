@@ -22,6 +22,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -2920,6 +2922,7 @@ private fun automationWhenText(item: ScheduleItem): String = when (item.whenType
     else -> ""
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AutomationCreateDialog(
     sessions: List<SessionItem>,
@@ -2998,9 +3001,15 @@ private fun AutomationCreateDialog(
                         }
                 }
                 when (mode) {
-                    "interval" -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(15 to "15m", 30 to "30m", 60 to "1h", 1440 to "1d")
-                            .forEach { (value, label) ->
+                    "interval" -> FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            5 to "5m",
+                            10 to "10m",
+                            15 to "15m",
+                            30 to "30m",
+                            60 to "1h",
+                            1440 to "1d"
+                        ).forEach { (value, label) ->
                                 FilterChip(
                                     selected = minutes == value,
                                     onClick = { minutes = value },
