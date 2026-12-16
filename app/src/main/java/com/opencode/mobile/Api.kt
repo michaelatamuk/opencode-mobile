@@ -61,7 +61,9 @@ sealed interface Part {
         val summary: String,
         val input: String,
         val output: String,
-        val error: String
+        val error: String,
+        /** Images returned by the tool (e.g. the read tool on a screenshot). */
+        val images: List<Image> = emptyList()
     ) : Part
 }
 
@@ -949,18 +951,29 @@ class Api(server: String, private val password: String, fallbackServer: String? 
                             val state = part.optJSONObject("state")
                             val inputObj = state?.optJSONObject("input")
                             val content = state?.optJSONArray("content")
+                            val images = mutableListOf<Part.Image>()
                             val output = buildString {
                                 if (content != null) {
                                     for (i in 0 until content.length()) {
                                         val item = content.optJSONObject(i) ?: continue
                                         when (item.optString("type")) {
                                             "text" -> append(item.optString("text"))
-                                            "file" -> append("[file] ")
-                                                .append(
-                                                    item.optString("name").ifBlank {
-                                                        item.optString("uri")
+                                            "file" -> {
+                                                val mime = item.optString("mime")
+                                                val uri = item.optString("uri")
+                                                val marker = uri.indexOf(";base64,")
+                                                if (mime.startsWith("image/") && marker >= 0) {
+                                                    // The read tool returns screenshots as inline data URIs.
+                                                    val data = uri.substring(marker + 8)
+                                                    if (data.isNotBlank()) {
+                                                        images += Part.Image(mime, data)
                                                     }
-                                                )
+                                                } else {
+                                                    append("[file] ").append(
+                                                        item.optString("name").ifBlank { uri }
+                                                    )
+                                                }
+                                            }
                                         }
                                         if (i < content.length() - 1) append('\n')
                                     }
@@ -971,8 +984,9 @@ class Api(server: String, private val password: String, fallbackServer: String? 
                                 status = state?.optString("status") ?: "unknown",
                                 summary = toolSummary(inputObj),
                                 input = inputObj?.toString(2)?.take(6000).orEmpty(),
-                                output = output.take(6000),
-                                error = state?.optJSONObject("error")?.optString("message").orEmpty()
+                                output = output.trimEnd().take(6000),
+                                error = state?.optJSONObject("error")?.optString("message").orEmpty(),
+                                images = images
                             )
                         }
                     }

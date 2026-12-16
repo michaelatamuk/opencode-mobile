@@ -178,6 +178,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -194,6 +195,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
@@ -4506,6 +4508,84 @@ private fun Base64Image(mime: String, base64: String, modifier: Modifier = Modif
     }
 }
 
+/** Downsampled decode so a transcript full of screenshots does not exhaust memory. */
+private fun decodeSampledBitmap(base64: String, maxSide: Int = 1600): ImageBitmap? = runCatching {
+    val bytes = Base64.decode(base64, Base64.DEFAULT)
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    var sample = 1
+    val largest = maxOf(bounds.outWidth, bounds.outHeight)
+    while (largest / sample > maxSide) sample *= 2
+    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
+}.getOrNull()
+
+/** A photo the assistant looked at during the run (e.g. the read tool on a screenshot). */
+@Composable
+private fun ToolImage(
+    image: Part.Image,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bitmap by produceState<ImageBitmap?>(null, image.base64) {
+        value = withContext(Dispatchers.IO) { decodeSampledBitmap(image.base64) }
+    }
+    val decoded = bitmap
+    val density = LocalDensity.current
+    val ratio = if (decoded != null && decoded.height > 0) {
+        decoded.width.toFloat() / decoded.height
+    } else {
+        1f
+    }
+    val height = 190.dp
+    val width = with(density) { (height.toPx() * ratio).toDp() }.coerceIn(96.dp, 280.dp)
+    Box(
+        modifier
+            .size(width, height)
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        if (decoded != null) {
+            Image(
+                bitmap = decoded,
+                contentDescription = stringResource(R.string.chat_attached_image),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Icon(
+                Icons.Rounded.BrokenImage,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(24.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ImagePreviewDialog(image: Part.Image, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.85f)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color.Black)
+                .clickable(onClick = onDismiss),
+            contentAlignment = Alignment.Center
+        ) {
+            Base64Image(
+                mime = image.mime,
+                base64 = image.base64,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
 @Composable
 private fun UserMessage(
     message: Msg,
@@ -4857,6 +4937,23 @@ private fun StepLine(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                 modifier = Modifier.size(15.dp)
             )
+        }
+        // Keep photos visible even while the step group is collapsed; tapping a
+        // thumbnail opens the step so the full image and its details are inline.
+        val stepImages = remember(parts) {
+            parts.filterIsInstance<Part.Tool>().flatMap { it.images }
+        }
+        if (!expanded && stepImages.isNotEmpty()) {
+            Row(
+                Modifier
+                    .padding(start = 24.dp, top = 2.dp, bottom = 6.dp)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                stepImages.take(6).forEach { image ->
+                    ToolImage(image = image, onClick = { expanded = true })
+                }
+            }
         }
         AnimatedVisibility(visible = expanded) {
             Column(
@@ -5297,6 +5394,7 @@ private fun ToolStep(part: Part.Tool, directory: String) {
         return
     }
     var open by remember { mutableStateOf(false) }
+    var preview by remember { mutableStateOf<Part.Image?>(null) }
     val raw = part.summary.ifBlank { part.name }
     val relative = relativePath(raw, directory)
     val looksLikePath = relative.contains('/')
@@ -5388,6 +5486,21 @@ private fun ToolStep(part: Part.Tool, directory: String) {
                 )
             }
         }
+        // Photos returned by the tool (read on an image) are shown right here,
+        // not hidden behind the Input/Output disclosure.
+        if (part.images.isNotEmpty()) {
+            Row(
+                Modifier
+                    .padding(start = 26.dp, end = 4.dp)
+                    .padding(bottom = 6.dp)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                part.images.forEach { image ->
+                    ToolImage(image = image, onClick = { preview = image })
+                }
+            }
+        }
         AnimatedVisibility(visible = open) {
             Column(
                 Modifier.padding(start = 26.dp, end = 4.dp).padding(bottom = 4.dp),
@@ -5404,6 +5517,9 @@ private fun ToolStep(part: Part.Tool, directory: String) {
                 }
             }
         }
+    }
+    preview?.let { image ->
+        ImagePreviewDialog(image = image, onDismiss = { preview = null })
     }
 }
 
