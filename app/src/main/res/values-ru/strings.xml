@@ -337,6 +337,10 @@
     <string name="chat_copy_code">Копировать код</string>
     <string name="chat_copy_command">Копировать команду</string>
     <string name="chat_copy_output">Копировать вывод</string>
+    <string name="chat_image_save">Сохранить</string>
+    <string name="chat_image_share">Поделиться</string>
+    <string name="chat_image_saved">Сохранено в Pictures/OpenCode</string>
+    <string name="chat_image_save_failed">Не удалось сохранить изображение</string>
     <string name="chat_compact_short">Сжать</string>
     <string name="chat_search_prev">Предыдущее совпадение</string>
     <string name="chat_search_next">Следующее совпадение</string>

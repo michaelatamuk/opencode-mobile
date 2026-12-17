@@ -1,6 +1,12 @@
 package com.opencode.mobile.ui
 
+import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.widget.Toast
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -4733,8 +4739,11 @@ private fun ToolImage(
 
 @Composable
 private fun ImagePreviewDialog(image: Part.Image, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var zoom by remember { mutableStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
+    var saving by remember { mutableStateOf(false) }
     Dialog(onDismissRequest = onDismiss) {
         Box(
             Modifier
@@ -4797,7 +4806,106 @@ private fun ImagePreviewDialog(image: Part.Image, onDismiss: () -> Unit) {
                     modifier = Modifier.size(18.dp)
                 )
             }
+            // Save or share the photo without leaving the viewer.
+            Row(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 12.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.6f))
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(
+                    enabled = !saving,
+                    onClick = {
+                        if (saving) return@TextButton
+                        saving = true
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                saveImageToGallery(context, image)
+                            }
+                            saving = false
+                            Toast.makeText(
+                                context,
+                                context.getString(
+                                    if (ok) R.string.chat_image_saved
+                                    else R.string.chat_image_save_failed
+                                ),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                ) {
+                    Text(stringResource(R.string.chat_image_save), color = Color.White)
+                }
+                TextButton(onClick = { shareImage(context, image) }) {
+                    Text(stringResource(R.string.chat_image_share), color = Color.White)
+                }
+            }
         }
+    }
+}
+
+private fun imageExtension(mime: String): String = when {
+    mime.contains("png", ignoreCase = true) -> "png"
+    mime.contains("webp", ignoreCase = true) -> "webp"
+    mime.contains("gif", ignoreCase = true) -> "gif"
+    else -> "jpg"
+}
+
+private fun saveImageToGallery(context: Context, image: Part.Image): Boolean = runCatching {
+    val bytes = Base64.decode(image.base64, Base64.DEFAULT)
+    val name = "opencode-${System.currentTimeMillis()}.${imageExtension(image.mime)}"
+    val mime = image.mime.ifBlank { "image/jpeg" }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, name)
+            put(MediaStore.Images.Media.MIME_TYPE, mime)
+            put(
+                MediaStore.Images.Media.RELATIVE_PATH,
+                Environment.DIRECTORY_PICTURES + "/OpenCode"
+            )
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val resolver = context.contentResolver
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            ?: return false
+        val written = resolver.openOutputStream(uri)?.use { it.write(bytes) }
+        if (written == null) return false
+        val done = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+        resolver.update(uri, done, null, null)
+        true
+    } else {
+        // Pre-scoped storage: app-specific Pictures folder, no permission needed.
+        val dir = java.io.File(
+            context.getExternalFilesDir(Environment.DIRECTORY_PICTURES),
+            "OpenCode"
+        ).apply { mkdirs() }
+        java.io.File(dir, name).writeBytes(bytes)
+        true
+    }
+}.getOrDefault(false)
+
+private fun shareImage(context: Context, image: Part.Image) {
+    runCatching {
+        val dir = java.io.File(context.cacheDir, "shared").apply { mkdirs() }
+        val file = java.io.File(
+            dir,
+            "opencode-${System.currentTimeMillis()}.${imageExtension(image.mime)}"
+        )
+        file.writeBytes(Base64.decode(image.base64, Base64.DEFAULT))
+        val uri = androidx.core.content.FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            file
+        )
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = image.mime.ifBlank { "image/*" }
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(send, null))
     }
 }
 
@@ -4810,6 +4918,7 @@ private fun UserMessage(
     onEdit: () -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    var preview by remember { mutableStateOf<Part.Image?>(null) }
     val clipboard = LocalClipboardManager.current
     val highlightBg = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
     val text = message.parts.filterIsInstance<Part.Text>()
@@ -4830,6 +4939,7 @@ private fun UserMessage(
                             .widthIn(max = 260.dp)
                             .heightIn(max = 240.dp)
                             .clip(RoundedCornerShape(16.dp))
+                            .clickable { preview = part }
                     )
 
                     is Part.Text -> Surface(
@@ -4910,6 +5020,9 @@ private fun UserMessage(
                 }
             }
         }
+    }
+    preview?.let { image ->
+        ImagePreviewDialog(image = image, onDismiss = { preview = null })
     }
 }
 
