@@ -307,15 +307,19 @@ fun ChatScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
+    val picker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(8)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
             scope.launch {
-                try {
-                    val attachment = withContext(Dispatchers.IO) {
-                        AttachmentLoader.load(context, uri)
+                val loaded = withContext(Dispatchers.IO) {
+                    uris.mapNotNull { uri ->
+                        runCatching { uri to AttachmentLoader.load(context, uri) }.getOrNull()
                     }
+                }
+                // One pick can add several photos, up to the composer's limit.
+                for ((uri, attachment) in loaded) {
                     if (picked.size < 8) picked = picked + PickedAttachment(attachment, uri)
-                } catch (_: Exception) {
                 }
             }
         }
@@ -333,16 +337,17 @@ fun ChatScreen(
         }
     }
     val fileLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
             scope.launch {
-                try {
-                    val attachment = withContext(Dispatchers.IO) {
-                        AttachmentLoader.loadFile(context, uri)
+                val loaded = withContext(Dispatchers.IO) {
+                    uris.mapNotNull { uri ->
+                        runCatching { uri to AttachmentLoader.loadFile(context, uri) }.getOrNull()
                     }
+                }
+                for ((uri, attachment) in loaded) {
                     if (picked.size < 8) picked = picked + PickedAttachment(attachment, uri)
-                } catch (_: Exception) {
                 }
             }
         }
