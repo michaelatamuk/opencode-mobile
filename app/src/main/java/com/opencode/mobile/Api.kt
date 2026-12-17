@@ -984,7 +984,7 @@ class Api(server: String, private val password: String, fallbackServer: String? 
                                 status = state?.optString("status") ?: "unknown",
                                 summary = toolSummary(inputObj),
                                 input = inputObj?.toString(2)?.take(6000).orEmpty(),
-                                output = output.trimEnd().take(6000),
+                                output = output.trimEnd().take(60000),
                                 error = state?.optJSONObject("error")?.optString("message").orEmpty(),
                                 images = images
                             )

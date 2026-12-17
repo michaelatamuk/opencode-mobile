@@ -335,6 +335,11 @@
     <string name="chat_show_thoughts">Показать размышления</string>
     <string name="chat_hide_thoughts">Скрыть размышления</string>
     <string name="chat_copy_code">Копировать код</string>
+    <string name="chat_copy_command">Копировать команду</string>
+    <string name="chat_copy_output">Копировать вывод</string>
+    <string name="chat_compact_short">Сжать</string>
+    <string name="chat_search_prev">Предыдущее совпадение</string>
+    <string name="chat_search_next">Следующее совпадение</string>
     <string name="chat_copy_message">Копировать сообщение</string>
     <string name="chat_share_transcript">Поделиться перепиской</string>
     <string name="chat_share_card">Поделиться карточкой запуска</string>

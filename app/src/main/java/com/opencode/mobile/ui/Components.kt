@@ -256,11 +256,12 @@ private fun AnnotatedString.Builder.appendInlineCode(text: String, background: C
 }
 
 @Composable
-private fun proseAnnotated(src: String): AnnotatedString {
+private fun proseAnnotated(src: String, highlight: String = ""): AnnotatedString {
     val inlineBg = MaterialTheme.colorScheme.surfaceContainerHigh
     val linkColor = MaterialTheme.colorScheme.primary
-    return remember(src, inlineBg, linkColor) {
-        buildAnnotatedString {
+    val highlightBg = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
+    return remember(src, highlight, inlineBg, linkColor, highlightBg) {
+        val base = buildAnnotatedString {
             val headingRegex = Regex("^(#{1,6})\\s+")
             src.lines().forEachIndexed { index, raw ->
                 if (index > 0) append('\n')
@@ -287,17 +288,38 @@ private fun proseAnnotated(src: String): AnnotatedString {
                 }
             }
         }
+        if (highlight.isBlank()) base else markMatches(base, highlight, highlightBg)
     }
 }
 
+/** Paints every case-insensitive hit of [query] in [base] without changing the text. */
+internal fun markMatches(base: AnnotatedString, query: String, background: Color): AnnotatedString {
+    if (query.isBlank()) return base
+    val builder = AnnotatedString.Builder(base)
+    val text = base.text
+    var from = 0
+    while (from <= text.length - query.length) {
+        val index = text.indexOf(query, from, ignoreCase = true)
+        if (index < 0) break
+        builder.addStyle(SpanStyle(background = background), index, index + query.length)
+        from = index + query.length
+    }
+    return builder.toAnnotatedString()
+}
+
 @Composable
-fun MarkdownText(text: String, modifier: Modifier = Modifier, contentAlpha: Float = 1f) {
+fun MarkdownText(
+    text: String,
+    modifier: Modifier = Modifier,
+    contentAlpha: Float = 1f,
+    highlight: String = ""
+) {
     val blocks = remember(text) { parseMarkdown(text) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         blocks.forEach { block ->
             when (block) {
                 is MdBlock.Prose -> Text(
-                    text = proseAnnotated(block.text),
+                    text = proseAnnotated(block.text, highlight),
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha)
                 )

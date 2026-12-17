@@ -47,6 +47,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -93,6 +95,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -173,6 +176,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -452,11 +456,39 @@ fun ChatScreen(
         if (sessionID == null) 0L else seenStore.lastSeen(sessionID)
     }
 
-    val displayMessages = remember(state.messages, query) {
-        if (query.isBlank()) state.messages
-        else state.messages.filter { it.plainText.contains(query, ignoreCase = true) }
+    // Search looks through prose, reasoning and tool output — not just the reply text.
+    val searchMatches = remember(state.messages, query) {
+        if (query.isBlank()) {
+            emptyList()
+        } else {
+            state.messages.filter { searchableText(it).contains(query, ignoreCase = true) }
+        }
     }
+    var matchIndex by remember { mutableStateOf(0) }
+    LaunchedEffect(query) { matchIndex = 0 }
+    LaunchedEffect(searchMatches.size) {
+        if (matchIndex >= searchMatches.size) matchIndex = 0
+    }
+    val displayMessages = if (query.isBlank()) state.messages else searchMatches
     val blocks = remember(displayMessages) { buildChatBlocks(displayMessages) }
+
+    fun jumpToMatch(delta: Int) {
+        if (searchMatches.isEmpty()) return
+        val next = ((matchIndex + delta) % searchMatches.size + searchMatches.size) %
+            searchMatches.size
+        matchIndex = next
+        val id = searchMatches[next].id
+        val block = blocks.indexOfFirst { block ->
+            when (block) {
+                is ChatBlock.UserBlock -> block.message.id == id
+                is ChatBlock.TurnBlock -> block.messages.any { it.id == id }
+                else -> false
+            }
+        }
+        if (block >= 0) {
+            scope.launch { runCatching { listState.animateScrollToItem(block) } }
+        }
+    }
 
     val unread = remember(displayMessages, previousSeen) {
         if (previousSeen <= 0L) {
@@ -776,10 +808,35 @@ fun ChatScreen(
                     )
                 )
                 Text(
-                    "${displayMessages.size}",
+                    if (searchMatches.isEmpty()) "0"
+                    else "${matchIndex + 1}/${searchMatches.size}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (searchMatches.isNotEmpty()) {
+                    IconButton(
+                        onClick = { jumpToMatch(-1) },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.ArrowUpward,
+                            contentDescription = stringResource(R.string.chat_search_prev),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = { jumpToMatch(1) },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.ArrowDownward,
+                            contentDescription = stringResource(R.string.chat_search_next),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
                 IconButton(onClick = { searchOpen = false; query = "" }) {
                     Icon(
                         Icons.Rounded.Close,
@@ -822,15 +879,34 @@ fun ChatScreen(
                         .filter { it.isNotBlank() }
                         .joinToString(" · ")
                     if (subtitle.isNotBlank()) {
-                        Text(
-                            subtitle,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (contextCritical) MaterialTheme.colorScheme.error
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.clickable { showOverview = true }
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (contextCritical) MaterialTheme.colorScheme.error
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .clickable { showOverview = true }
+                            )
+                            // Near the limit, the warning itself is the shortcut.
+                            if (contextCritical) {
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    stringResource(R.string.chat_compact_short),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                        .clickable(enabled = !state.busy) { vm.compact() }
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
                     }
                 }
                 IconButton(onClick = { searchOpen = true }) {
@@ -1059,6 +1135,7 @@ fun ChatScreen(
                             is ChatBlock.DaySeparator -> DayPill(block.at)
                             is ChatBlock.UserBlock -> UserMessage(
                                 message = block.message,
+                                highlight = query,
                                 onBranch = { before ->
                                     vm.fork(before) { child -> onSessionCreated(child) }
                                 },
@@ -1078,6 +1155,7 @@ fun ChatScreen(
                                 messages = block.messages,
                                 directory = state.directory,
                                 showTools = showTools,
+                                highlight = query,
                                 onSpeak = speak,
                                 onFork = { before ->
                                     vm.fork(before) { child -> onSessionCreated(child) }
@@ -1373,6 +1451,48 @@ fun ChatScreen(
                             onClick = { showOverview = true },
                             label = { Text("$planDone/${planTodos.size} steps") }
                         )
+                    }
+                }
+            }
+            // Inline slash-command suggestions: type "/" and pick, no detour to the library.
+            val slashPrefix = input.takeIf {
+                it.startsWith("/") && !it.contains(' ') && !it.contains('\n')
+            }?.drop(1)
+            val slashMatches = remember(slashPrefix, state.commands) {
+                if (slashPrefix == null) {
+                    emptyList()
+                } else {
+                    state.commands
+                        .filter { it.name.startsWith(slashPrefix, ignoreCase = true) }
+                        .take(8)
+                }
+            }
+            if (slashMatches.isNotEmpty()) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    slashMatches.forEach { command ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable {
+                                    input = "/${command.name} "
+                                    DraftStore.save(context, sessionID, input)
+                                }
+                        ) {
+                            Text(
+                                "/" + command.name,
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
@@ -3893,6 +4013,17 @@ private fun ShellSheet(
     var loading by remember { mutableStateOf(true) }
     var showOthers by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
+    val sheetScroll = rememberScrollState()
+
+    // Follow the tail of a running command unless the reader scrolled away.
+    LaunchedEffect(output) {
+        if (selectedID == null || output == null) return@LaunchedEffect
+        delay(60)
+        if (sheetScroll.maxValue - sheetScroll.value < 400) {
+            runCatching { sheetScroll.scrollTo(sheetScroll.maxValue) }
+        }
+    }
 
     fun refreshShells() {
         scope.launch {
@@ -3982,7 +4113,7 @@ private fun ShellSheet(
             Modifier
                 .fillMaxWidth()
                 .heightIn(max = 640.dp)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(sheetScroll)
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -4076,6 +4207,36 @@ private fun ShellSheet(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error
                 )
+            }
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    stringResource(R.string.chat_output),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                if (selected != null) {
+                    TextButton(onClick = {
+                        clipboard.setText(AnnotatedString(selected.command))
+                    }) {
+                        Text(
+                            stringResource(R.string.chat_copy_command),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = { clipboard.setText(AnnotatedString(output.orEmpty())) },
+                    enabled = !output.isNullOrEmpty()
+                ) {
+                    Text(
+                        stringResource(R.string.chat_copy_output),
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
             }
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -4572,6 +4733,8 @@ private fun ToolImage(
 
 @Composable
 private fun ImagePreviewDialog(image: Part.Image, onDismiss: () -> Unit) {
+    var zoom by remember { mutableStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
     Dialog(onDismissRequest = onDismiss) {
         Box(
             Modifier
@@ -4579,14 +4742,61 @@ private fun ImagePreviewDialog(image: Part.Image, onDismiss: () -> Unit) {
                 .fillMaxHeight(0.85f)
                 .clip(RoundedCornerShape(18.dp))
                 .background(Color.Black)
-                .clickable(onClick = onDismiss),
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            zoom = if (zoom > 1f) 1f else 2.5f
+                            offset = Offset.Zero
+                        }
+                    )
+                }
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, pan, gestureZoom, _ ->
+                        val next = (zoom * gestureZoom).coerceIn(1f, 5f)
+                        val maxX = size.width * (next - 1f) / 2f
+                        val maxY = size.height * (next - 1f) / 2f
+                        offset = if (next <= 1f) {
+                            Offset.Zero
+                        } else {
+                            Offset(
+                                (offset.x + pan.x).coerceIn(-maxX, maxX),
+                                (offset.y + pan.y).coerceIn(-maxY, maxY)
+                            )
+                        }
+                        zoom = next
+                    }
+                },
             contentAlignment = Alignment.Center
         ) {
             Base64Image(
                 mime = image.mime,
                 base64 = image.base64,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = zoom
+                        scaleY = zoom
+                        translationX = offset.x
+                        translationY = offset.y
+                    }
             )
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp)
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .clickable(onClick = onDismiss),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.action_cancel),
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
     }
 }
@@ -4594,12 +4804,14 @@ private fun ImagePreviewDialog(image: Part.Image, onDismiss: () -> Unit) {
 @Composable
 private fun UserMessage(
     message: Msg,
+    highlight: String,
     onBranch: (String) -> Unit,
     onQuote: (String) -> Unit,
     onEdit: () -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
+    val highlightBg = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
     val text = message.parts.filterIsInstance<Part.Text>()
         .joinToString("\n\n") { it.text }
         .trim()
@@ -4632,7 +4844,11 @@ private fun UserMessage(
                     ) {
                         SelectionContainer {
                             Text(
-                                part.text,
+                                remember(part.text, highlight, highlightBg) {
+                                    val base = AnnotatedString(part.text)
+                                    if (highlight.isBlank()) base
+                                    else markMatches(base, highlight, highlightBg)
+                                },
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
@@ -4780,6 +4996,7 @@ private fun TurnMessage(
     messages: List<Msg>,
     directory: String,
     showTools: Boolean,
+    highlight: String,
     onSpeak: (String) -> Unit,
     onFork: (String) -> Unit,
     onRegenerate: (() -> Unit)?
@@ -4816,7 +5033,8 @@ private fun TurnMessage(
                     }
                     MarkdownText(
                         body,
-                        contentAlpha = if (index == lastTextIndex) 1f else 0.72f
+                        contentAlpha = if (index == lastTextIndex) 1f else 0.72f,
+                        highlight = highlight
                     )
                 }
             }
@@ -5589,30 +5807,49 @@ private fun ThoughtStep(part: Part.Reasoning, pending: Boolean) {
 
 @Composable
 private fun StepDetail(label: String, text: String, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+    val clipboard = LocalClipboardManager.current
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                onClick = { clipboard.setText(AnnotatedString(text)) },
+                modifier = Modifier.size(28.dp)
+            ) {
+                Icon(
+                    Icons.Rounded.ContentCopy,
+                    contentDescription = stringResource(R.string.chat_copy_output),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerHighest,
             shape = RoundedCornerShape(8.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Box(
-                Modifier
-                    .heightIn(max = 220.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(8.dp)
-            ) {
-                Text(
-                    text.take(4000),
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.5.sp,
-                    lineHeight = 15.sp,
-                    color = color
-                )
+            // Full output, selectable and scrollable — a failing test log is
+            // useless if it ends in "…" before the actual failure.
+            SelectionContainer {
+                Box(
+                    Modifier
+                        .heightIn(max = 300.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(10.dp)
+                ) {
+                    Text(
+                        text,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        color = color
+                    )
+                }
             }
         }
     }
@@ -5856,6 +6093,25 @@ private val editedToolNames = setOf(
     "edit", "write", "patch", "multiedit", "apply_patch",
     "create_file", "str_replace_editor"
 )
+
+/** Everything a message can be found by in the in-chat search. */
+private fun searchableText(msg: Msg): String = buildString {
+    msg.parts.forEach { part ->
+        when (part) {
+            is Part.Text -> append(part.text)
+            is Part.Reasoning -> append(part.text)
+            is Part.Tool -> {
+                append(part.name).append('\n')
+                append(part.summary).append('\n')
+                append(part.input).append('\n')
+                append(part.output).append('\n')
+                append(part.error)
+            }
+            is Part.Image -> append(part.mime)
+        }
+        append('\n')
+    }
+}
 
 private fun editedPaths(tools: List<Part.Tool>): List<String> =
     tools.filter { it.name.lowercase() in editedToolNames }

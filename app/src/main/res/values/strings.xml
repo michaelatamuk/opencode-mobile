@@ -338,6 +338,11 @@
     <string name="chat_show_thoughts">Show thoughts</string>
     <string name="chat_hide_thoughts">Hide thoughts</string>
     <string name="chat_copy_code">Copy code</string>
+    <string name="chat_copy_command">Copy command</string>
+    <string name="chat_copy_output">Copy output</string>
+    <string name="chat_compact_short">Compact</string>
+    <string name="chat_search_prev">Previous match</string>
+    <string name="chat_search_next">Next match</string>
     <string name="chat_copy_message">Copy message</string>
     <string name="chat_share_transcript">Share transcript</string>
     <string name="chat_share_card">Share run card</string>
