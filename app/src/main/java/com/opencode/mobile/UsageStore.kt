@@ -41,9 +41,11 @@ object UsageStore {
         val todayObj = days.optJSONObject(today) ?: JSONObject().also { days.put(today, it) }
         var total = todayObj.optDouble("total", 0.0)
         var changed = false
+        var dirty = false
 
         sessions.forEach { session ->
             val previous = last.optDouble(session.id, -1.0)
+            if (previous != session.cost) dirty = true
             last.put(session.id, session.cost)
             if (previous < 0.0) return@forEach // first sighting: no history to charge
             val delta = session.cost - previous
@@ -67,7 +69,10 @@ object UsageStore {
             if (parsed in 1 until cutoff) stale += key
         }
         stale.forEach { days.remove(it) }
+        if (stale.isNotEmpty()) dirty = true
 
+        // Polling calls this every few seconds; skip the disk write when idle.
+        if (!dirty) return
         p.edit()
             .putString(KEY_LAST, last.toString())
             .putString(KEY_DAYS, days.toString())

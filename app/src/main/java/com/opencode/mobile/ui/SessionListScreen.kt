@@ -93,6 +93,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -119,7 +120,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.opencode.mobile.MutedStore
 import com.opencode.mobile.MutedProjectStore
@@ -194,6 +199,23 @@ fun SessionListScreen(
     val seenStore = remember { SeenStore(context) }
     val showSubagents by UiPrefs.showSubagents.collectAsState()
 
+    // No session polling while the screen is hidden; the next ON_START refreshes.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, vm) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> vm.setActive(true)
+                Lifecycle.Event.ON_STOP -> vm.setActive(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            vm.setActive(false)
+        }
+    }
+
     var query by rememberSaveable { mutableStateOf("") }
     var projectFilter by rememberSaveable { mutableStateOf<String?>(null) }
     var pinned by remember { mutableStateOf(PinnedStore.all(context)) }
@@ -221,11 +243,13 @@ fun SessionListScreen(
     var pendingPermissions by remember { mutableStateOf<List<PendingPermission>>(emptyList()) }
     var pendingForms by remember { mutableStateOf<List<FormRequest>>(emptyList()) }
 
-    LaunchedEffect(repo) {
-        while (true) {
-            runCatching { repo.permissions() }.onSuccess { pendingPermissions = it }
-            runCatching { repo.allForms() }.onSuccess { pendingForms = it }
-            delay(5_000)
+    LaunchedEffect(repo, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                runCatching { repo.permissions() }.onSuccess { pendingPermissions = it }
+                runCatching { repo.allForms() }.onSuccess { pendingForms = it }
+                delay(5_000)
+            }
         }
     }
 
@@ -1541,10 +1565,13 @@ private fun ActiveCard(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(session.id) {
-        while (true) {
-            now = System.currentTimeMillis()
-            delay(1000)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(session.id, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                now = System.currentTimeMillis()
+                delay(1000)
+            }
         }
     }
     val elapsed = elapsedClock(session.busyAt, now)

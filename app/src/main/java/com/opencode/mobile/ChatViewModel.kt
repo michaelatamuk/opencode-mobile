@@ -78,6 +78,8 @@ class ChatViewModel(
 
     private var activeID: String? = sessionID
     private var pollJob: Job? = null
+    private var eventsJob: Job? = null
+    private var foreground = true
     private var flushing = false
 
     private val _state = MutableStateFlow(ChatUiState(sessionID.orEmpty()))
@@ -112,14 +114,39 @@ class ChatViewModel(
         if (sessionID != null) {
             viewModelScope.launch { loadSession() }
             startPolling()
-            viewModelScope.launch {
-                repo.events().collect { refreshNow() }
+            startEvents()
+        }
+    }
+
+    private fun startEvents() {
+        if (!foreground || eventsJob?.isActive == true) return
+        eventsJob = viewModelScope.launch {
+            runCatching { repo.events().collect { refreshNow() } }
+        }
+    }
+
+    /**
+     * The chat screen drives this from ON_START / ON_STOP: poll and keep the SSE
+     * stream open only while the screen is actually visible.
+     */
+    fun setActive(active: Boolean) {
+        if (active == foreground) return
+        foreground = active
+        if (active) {
+            if (activeID != null) {
+                startPolling()
+                startEvents()
             }
+        } else {
+            pollJob?.cancel()
+            pollJob = null
+            eventsJob?.cancel()
+            eventsJob = null
         }
     }
 
     private fun startPolling() {
-        if (pollJob != null) return
+        if (!foreground || pollJob?.isActive == true) return
         pollJob = viewModelScope.launch {
             while (isActive) {
                 refreshNow()
@@ -374,6 +401,7 @@ class ChatViewModel(
                     activeID = created
                     _state.update { it.copy(sessionID = created) }
                     startPolling()
+                    startEvents()
                     // Fresh sessions inherit the active profile's defaults.
                     appContext?.let { ctx ->
                         ProfileStore.active(ctx)?.let { profile ->

@@ -206,7 +206,11 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.opencode.mobile.AttachmentLoader
@@ -271,6 +275,23 @@ fun ChatScreen(
     }
     val state by vm.state.collectAsStateWithLifecycle()
     val showTools by UiPrefs.showTools.collectAsStateWithLifecycle()
+
+    // Polling and the SSE stream run only while this screen is visible.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, vm) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> vm.setActive(true)
+                Lifecycle.Event.ON_STOP -> vm.setActive(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            vm.setActive(false)
+        }
+    }
 
     var input by remember(sessionID) { mutableStateOf(DraftStore.get(context, sessionID)) }
     var picked by remember { mutableStateOf<List<PickedAttachment>>(emptyList()) }
@@ -736,20 +757,24 @@ fun ChatScreen(
 
     // Running shells live outside the message stream: a command can outlive the
     // turn that started it. Poll the workspace list and surface it by the composer.
-    LaunchedEffect(state.directory, shellRefreshKey) {
+    LaunchedEffect(state.directory, shellRefreshKey, lifecycleOwner) {
         if (state.directory.isBlank()) return@LaunchedEffect
-        while (true) {
-            runningShells = runCatching { repo.runningShells(state.directory) }
-                .getOrDefault(emptyList())
-            delay(3_000)
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                runningShells = runCatching { repo.runningShells(state.directory) }
+                    .getOrDefault(emptyList())
+                delay(3_000)
+            }
         }
     }
 
-    LaunchedEffect(sessionID) {
+    LaunchedEffect(sessionID, lifecycleOwner) {
         val id = sessionID ?: return@LaunchedEffect
-        while (true) {
-            runningJobs = runCatching { repo.jobs(id) }.getOrDefault(emptyList())
-            delay(5_000)
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                runningJobs = runCatching { repo.jobs(id) }.getOrDefault(emptyList())
+                delay(5_000)
+            }
         }
     }
 
@@ -6013,10 +6038,13 @@ private fun ComposerStatus(
     }
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     val busySince = remember { System.currentTimeMillis() }
-    LaunchedEffect(Unit) {
-        while (true) {
-            now = System.currentTimeMillis()
-            delay(1000)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                now = System.currentTimeMillis()
+                delay(1000)
+            }
         }
     }
     val turnStart = remember(live) {

@@ -3,6 +3,7 @@ package com.opencode.mobile
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -34,6 +35,7 @@ class SessionListViewModel(
 
     private val previewCache = mutableMapOf<String, Pair<Long, String>>()
     private var deleteJob: kotlinx.coroutines.Job? = null
+    private var pollJob: Job? = null
 
     init {
         cache?.read()?.takeIf { it.isNotEmpty() }?.let { cached ->
@@ -44,11 +46,21 @@ class SessionListViewModel(
                 _state.update { it.copy(projects = list) }
             }
         }
-        viewModelScope.launch {
-            while (isActive) {
-                refreshNow()
-                delay(3_000)
+    }
+
+    /** Called from the screen's ON_START / ON_STOP — no polling while hidden. */
+    fun setActive(active: Boolean) {
+        if (active) {
+            if (pollJob?.isActive == true) return
+            pollJob = viewModelScope.launch {
+                while (isActive) {
+                    refreshNow()
+                    delay(3_000)
+                }
             }
+        } else {
+            pollJob?.cancel()
+            pollJob = null
         }
     }
 
@@ -87,11 +99,13 @@ class SessionListViewModel(
     private suspend fun refreshNow() {
         try {
             val sessions = repo.sessions()
-            cache?.write(sessions)
-            context?.let {
-                UsageStore.record(it, sessions)
-                Shortcuts.sync(it)
+            // Disk writes and launcher-shortcut IPC only when the list actually moved.
+            val changed = sessions != _state.value.sessions
+            if (changed) {
+                cache?.write(sessions)
+                context?.let { Shortcuts.sync(it) }
             }
+            context?.let { UsageStore.record(it, sessions) }
             val scheduled = runCatching { repo.sessionsWithAutomations() }
                 .getOrDefault(emptySet())
             _state.update {
